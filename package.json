@@ -1,6 +1,6 @@
 {
   "name": "teaching-companion",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Grade submissions against your own rubric notes with a local model: proposed scores, verbatim evidence, draft comments and a grade book, all on your machine.",
   "main": "main.js",
   "private": true,
