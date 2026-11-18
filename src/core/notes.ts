@@ -9,7 +9,7 @@
 import { draftComment, type CommentOptions } from "./comments";
 import { parseFrontmatter, renderFrontmatter } from "./frontmatter";
 import type { GradingResult } from "./grading";
-import { findCriterion, type Rubric } from "./rubric";
+import { findCriterion, normalizeName, type Rubric } from "./rubric";
 import { escapeCell, formatNumber, type Submission } from "./text";
 import { joinPath, safeFileName } from "./vault";
 
@@ -26,8 +26,9 @@ export interface GradingNoteInput {
 	/** "Your score" values from a previous grading note, carried over by criterion name. */
 	previousScores?: Map<string, number>;
 	/**
-	 * Content of the grading note this one replaces. Its comments, which the grader may have
-	 * edited, are kept under "Earlier comments" unless they equal the new drafts.
+	 * Content of the grading note this one replaces. What the grader typed in it is kept: the
+	 * "Your score" cells as typed, the lines under "Grading notes" the plugin did not write, and
+	 * its comments (under "Earlier comments", unless they equal the new drafts).
 	 */
 	previousNote?: string;
 }
@@ -64,6 +65,58 @@ function earlierComments(previous: string, fresh: string, date: string): string 
 	return parts.join("\n\n");
 }
 
+/**
+ * Every line the plugin itself writes under "Grading notes". On a re-grade these are written
+ * anew; any other line found in that section is the grader's and is kept. A line added to
+ * `renderGradingNote` needs its pattern here, or re-grading would keep a stale copy of it.
+ */
+const GENERATED_NOTES = [
+	/^- Graded by .+ on \d{4}-\d{2}-\d{2} in \d+ model calls?; nothing left this machine\.$/,
+	/^- \d+ quotes? the model offered (?:was|were) not found verbatim in the submission and (?:was|were) dropped\.$/,
+	/^- The submission was longer than the context window; the end was cut before grading\. Raise the context size in settings and re-grade for a full read\.$/,
+	/^- Not scored by the model: .+\. Score these by hand\.$/,
+	/^- .+: (?:No numeric score in the reply; set to 0\.|Score \S+ was outside \S+; clamped to \S+\.|No justification in the reply\.)$/,
+	/^- "Your score" values were carried over from the previous grading note\.$/,
+	/^- The comments of the note this grading replaced are kept under "Earlier comments"\.$/,
+];
+
+/** What the grader typed under "Grading notes" of the replaced note: every line there that the plugin did not write. */
+function typedGradingNotes(previous: string): string {
+	return sectionBody(previous, "Grading notes")
+		.split("\n")
+		.filter((l) => !GENERATED_NOTES.some((re) => re.test(l.trimEnd())))
+		.join("\n")
+		.replace(/^(?:[ \t]*\n)+/, "")
+		.trimEnd();
+}
+
+/** The "Your score" cells of the replaced note as they were typed, empty ones left out; `total` is the Total row's cell. */
+function typedScores(previous: string): { rows: { criterion: string; text: string }[]; total: string } {
+	const rows: { criterion: string; text: string }[] = [];
+	let total = "";
+	for (const cells of scoreTableCells(parseFrontmatter(previous).body) ?? []) {
+		const name = cells[0].replace(/\*+/g, "").trim();
+		const text = cells[3];
+		if (!name || !text) continue;
+		if (/^total$/i.test(name)) total = text;
+		else rows.push({ criterion: name, text });
+	}
+	return { rows, total };
+}
+
+/**
+ * The vault path of the file a grading note was written for (its `source` property, without
+ * the "(first 3 of 9 pages)" remark a long PDF gets); "" when the note does not say.
+ */
+export function gradedSource(content: string): string {
+	const { data } = parseFrontmatter(content);
+	return typeof data.source === "string" ? sourcePath(data.source) : "";
+}
+
+export function sourcePath(source: string): string {
+	return source.replace(/ \(first \d+ of \d+ pages\)$/, "").trim();
+}
+
 export function gradingNotePath(gradingFolder: string, rubricName: string, submissionName: string): string {
 	return joinPath(gradingFolder, safeFileName(rubricName), `${safeFileName(submissionName)}.md`);
 }
@@ -94,11 +147,26 @@ export function renderGradingNote(input: GradingNoteInput): string {
 	out.push("");
 	out.push("| Criterion | Proposed | Max | Your score | Justification |");
 	out.push("|---|---|---|---|---|");
+	// "Your score" is the grader's text. From the replaced note it is carried over as it was typed
+	// ("4 (late)", "see me"), to the criterion of the same name whatever its case, emphasis or
+	// punctuation. A typed cell whose criterion is no longer in the rubric is written down below.
+	const typed = input.previousNote ? typedScores(input.previousNote) : { rows: [], total: "" };
+	const taken = new Set<number>();
+	let carried = 0;
 	for (const r of result.results) {
+		const key = normalizeName(r.criterion);
+		const at = typed.rows.findIndex((t, i) => !taken.has(i) && normalizeName(t.criterion) === key);
 		const prev = input.previousScores?.get(r.criterion);
-		out.push(`| ${escapeCell(r.criterion)} | ${r.proposed === null ? "" : formatNumber(r.proposed)} | ${formatNumber(r.max)} | ${prev === undefined ? "" : formatNumber(prev)} | ${escapeCell(r.justification)} |`);
+		let yours = "";
+		if (at >= 0) {
+			taken.add(at);
+			yours = escapeCell(typed.rows[at].text);
+		} else if (prev !== undefined) yours = formatNumber(prev);
+		if (yours) carried++;
+		out.push(`| ${escapeCell(r.criterion)} | ${r.proposed === null ? "" : formatNumber(r.proposed)} | ${formatNumber(r.max)} | ${yours} | ${escapeCell(r.justification)} |`);
 	}
-	out.push(`| **Total** | ${formatNumber(result.totalProposed)} | ${formatNumber(result.totalMax)} | | |`);
+	const orphans = typed.rows.filter((_, i) => !taken.has(i));
+	out.push(`| **Total** | ${formatNumber(result.totalProposed)} | ${formatNumber(result.totalMax)} | ${typed.total ? `${escapeCell(typed.total)} ` : ""}| |`);
 	out.push("");
 	out.push("## Evidence");
 	out.push("");
@@ -134,9 +202,16 @@ export function renderGradingNote(input: GradingNoteInput): string {
 			out.push(`- ${r.criterion}: ${f}`);
 		}
 	}
-	if (input.previousScores?.size) out.push("- \"Your score\" values were carried over from the previous grading note.");
+	if (carried) out.push("- \"Your score\" values were carried over from the previous grading note.");
 	if (earlier) out.push(`- The comments of the note this grading replaced are kept under "${EARLIER_HEADING}".`);
+	// Not one of GENERATED_NOTES: the next re-grade finds these lines as the grader's and keeps them.
+	for (const o of orphans) out.push(`- "Your score" typed for ${o.criterion.replace(/\s+/g, " ")}, which is no longer a criterion of the rubric: ${escapeCell(o.text)}`);
 	out.push("");
+	const typedNotes = input.previousNote ? typedGradingNotes(input.previousNote) : "";
+	if (typedNotes) {
+		out.push(typedNotes);
+		out.push("");
+	}
 	if (earlier) {
 		out.push(`## ${EARLIER_HEADING}`);
 		out.push("");
@@ -192,14 +267,24 @@ export function parseGradingNote(content: string): GradingNoteSummary | null {
 	};
 }
 
-function parseScoresTable(body: string): ScoreRow[] | null {
+/** The cells of every row of the Scores table (the Total row included); null when the note has no such table. */
+function scoreTableCells(body: string): string[][] | null {
 	const lines = body.split(/\r?\n/);
 	const start = lines.findIndex((l) => /^\|\s*criterion\s*\|\s*proposed\s*\|\s*max\s*\|\s*your score\s*\|/i.test(l));
 	if (start < 0) return null;
-	const rows: ScoreRow[] = [];
+	const rows: string[][] = [];
 	for (let i = start + 2; i < lines.length && lines[i].trim().startsWith("|"); i++) {
 		const cells = splitCells(lines[i]);
-		if (cells.length < 4) continue;
+		if (cells.length >= 4) rows.push(cells);
+	}
+	return rows;
+}
+
+function parseScoresTable(body: string): ScoreRow[] | null {
+	const table = scoreTableCells(body);
+	if (!table) return null;
+	const rows: ScoreRow[] = [];
+	for (const cells of table) {
 		const name = cells[0].replace(/\*+/g, "").trim();
 		if (!name || /^total$/i.test(name)) continue;
 		rows.push({

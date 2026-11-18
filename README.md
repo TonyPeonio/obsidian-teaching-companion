@@ -46,12 +46,13 @@ Companion (commits in the daily note, weekly report, TODOs) and Branching Table 
 
 1. **New rubric** writes a template to `Teaching/Rubrics/<name>.md`. Replace the example criteria.
 2. Put the submissions in a vault folder, as notes, `.txt` or `.pdf` files (one per student).
+   The grading note is named after the file, so give each submission its own file name.
 3. **Grade a submission** (ribbon icon or command): pick the rubric and a file, or paste text. The
    draft opens at `Teaching/Grading/<rubric>/<submission>.md`.
 4. Or **Grade a folder**: every file in the folder gets a note; a progress window shows each total
    and has a Cancel button. Submissions that already have a note are skipped unless you tick
    *Re-grade existing*; any *Your score* you typed is carried over, and the comments of the
-   replaced note are kept under *Earlier comments*.
+   replaced note are kept under *Earlier comments* (see *Re-grading* below for what else is kept).
 5. Read the evidence, fill in *Your score* in each note's table, edit the comments.
 6. **Grade book** rebuilds `Teaching/Grading/<rubric>/Grade book.md` from the notes.
 7. **Rubric check**, with a rubric note open, writes deterministic checks and the model's
@@ -153,12 +154,25 @@ no note is written and an existing one stays as it is.
 score, justification); *Evidence* with the quotes and locations; *Comments*, one draft per
 criterion built from the justification with any score talk removed (the *detailed* tone adds the
 strongest quote and the next rubric level); and *Grading notes* with the call count, dropped
-quotes, truncation and clamps. Re-grading a submission keeps the *Your score* values you typed
-(read when the model has answered, so scores typed during the run count) and puts the comments
-of the replaced note, which you may have edited, under *Earlier comments* unless they equal the
-new drafts. The rest of the note is written anew: the justifications, the evidence and anything
-you typed elsewhere in it. A file at the note's path that is not a grading note is left alone
-and the run reports it.
+quotes, truncation and clamps.
+
+**Re-grading** a submission writes its note again and keeps what you typed in these places:
+
+- the *Your score* cells, as you typed them (`4 (late)` stays `4 (late)`; the grade book reads
+  the first number), including one typed in the Total row. They are read when the model has
+  answered, so scores typed during the run count. A score follows its criterion when the rubric
+  changed only the case, emphasis or punctuation of the name; the score of a criterion that is
+  no longer in the rubric is written down under *Grading notes*;
+- every line under *Grading notes* that the plugin did not write, and whatever you typed below
+  that list, your own sections included;
+- the comments of the replaced note, which you may have edited: they go under *Earlier comments*
+  unless they equal the new drafts.
+
+The rest of the note is written anew: the justifications, the evidence, the properties, and
+anything you typed above *Grading notes* outside those places. A file at the note's path that is
+not a grading note is left alone and the run reports it. So is the grading note of another
+submission with the same file name (`alice.md` in two folders, or next to `alice.pdf`): the
+second one is not graded until one of the two files is renamed.
 
 **Grade book.** Reads every grading note in the rubric's folder. A note is *final* when every
 *Your score* is filled; its final total is used, otherwise the proposed one. Per-criterion

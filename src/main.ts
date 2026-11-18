@@ -1,7 +1,7 @@
 import { Notice, Plugin, TFile, loadPdfJs, requestUrl } from "obsidian";
 import { GRADE_BOOK_NAME, isGradeBook, renderGradeBook, type GradeRecord } from "./core/gradebook";
 import { GradingParseError, gradeSubmission, type ChatFn, type GradingResult } from "./core/grading";
-import { gradingFolderFor, gradingNotePath, parseGradingNote, renderGradingNote, yourScoresOf } from "./core/notes";
+import { gradedSource, gradingFolderFor, gradingNotePath, parseGradingNote, renderGradingNote, sourcePath, yourScoresOf } from "./core/notes";
 import { OllamaClient, OllamaError, explainOllamaError, isConnectionError } from "./core/ollama";
 import { extractPdfPages, type PdfJsLike } from "./core/pdf";
 import { parseRubric, precheckRubric, rubricTemplate, type Rubric } from "./core/rubric";
@@ -150,6 +150,15 @@ export default class TeachingCompanionPlugin extends Plugin {
 		const previousNote = existing === null ? null : parseGradingNote(existing);
 		if (existing !== null && existing.trim() && !previousNote) {
 			throw new Error(`"${path}" already exists and is not a grading note, so it was not overwritten. Move or rename it, then grade again.`);
+		}
+		// Two submissions with the same file name (alice.md in two folders, or alice.md next to
+		// alice.pdf) share this path. When the note was written for another file that is still in the
+		// vault, it is that submission's grading, typed scores included, and is not replaced. A
+		// submission that was moved or renamed leaves no file at the old path and is re-graded.
+		const gradedFile = existing === null ? "" : gradedSource(existing);
+		const thisFile = sourcePath(submission.source);
+		if (previousNote && gradedFile && gradedFile !== thisFile && this.vault.exists(gradedFile) && this.vault.exists(thisFile)) {
+			throw new Error(`"${path}" is the grading note of ${gradedFile}, another submission with the same name, so it was not replaced by the grading of ${thisFile}. Rename one of the two files, then grade again.`);
 		}
 		const previous = yourScoresOf(previousNote);
 		const content = renderGradingNote({
