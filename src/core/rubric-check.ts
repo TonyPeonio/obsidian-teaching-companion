@@ -5,9 +5,8 @@
  */
 
 import { criterionText, extractJson, GradingParseError } from "./grading";
-import { replaceSection } from "./notes";
 import type { ChatMessage } from "./ollama";
-import type { Rubric, RubricIssue } from "./rubric";
+import { suggestionsBlock, type Rubric, type RubricIssue } from "./rubric";
 
 export function rubricCheckMessages(rubric: Rubric): ChatMessage[] {
 	const system = [
@@ -43,16 +42,33 @@ export function renderSuggestions(issues: RubricIssue[], suggestions: string[] |
 	out.push("### Checks");
 	out.push("");
 	if (issues.length === 0) out.push("- Every criterion has points and a description; points add up.");
-	for (const i of issues) out.push(`- ${i.criterion ? `**${i.criterion}**: ` : ""}${i.message}`);
+	// One line per item: the block is recognised line by line when the check runs again.
+	const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
+	for (const i of issues) out.push(`- ${i.criterion ? `**${oneLine(i.criterion)}**: ` : ""}${oneLine(i.message)}`);
 	out.push("");
 	out.push(`### From the model${model ? ` (${model}, ${date})` : ""}`);
 	out.push("");
 	if (suggestions === null) out.push("_The model was not asked (Ollama unreachable or the check was run without it)._");
 	else if (suggestions.length === 0) out.push("- No overlap or unobservable description found.");
-	else for (const s of suggestions) out.push(`- ${s}`);
+	else for (const s of suggestions) out.push(`- ${oneLine(s)}`);
 	return out.join("\n");
 }
 
+/**
+ * Puts the check's block under `## Suggestions`, replacing the block an earlier run wrote and
+ * nothing else: text the grader typed below it stays where it is (see `suggestionsBlock`).
+ * A note without the section gets it appended.
+ */
 export function writeSuggestions(content: string, issues: RubricIssue[], suggestions: string[] | null, model: string | null, date: string): string {
-	return replaceSection(content, "Suggestions", renderSuggestions(issues, suggestions, model, date));
+	const section = `## Suggestions\n\n${renderSuggestions(issues, suggestions, model, date)}\n`;
+	const lines = content.split("\n");
+	const block = suggestionsBlock(lines);
+	if (!block) {
+		const sep = content === "" || content.endsWith("\n\n") ? "" : content.endsWith("\n") ? "\n" : "\n\n";
+		return content + sep + section;
+	}
+	const before = lines.slice(0, block.start).join("\n");
+	const rest = lines.slice(block.end);
+	while (rest.length && rest[0].trim() === "") rest.shift();
+	return (before ? before + "\n" : "") + section + (rest.length ? "\n" + rest.join("\n") : "");
 }

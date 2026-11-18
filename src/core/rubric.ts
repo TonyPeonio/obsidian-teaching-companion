@@ -196,11 +196,17 @@ export function findCriterion(criteria: Criterion[], name: string): Criterion | 
 	return criteria.find((c) => normalizeName(c.name) === key);
 }
 
+/**
+ * The key two spellings of a criterion name share: case, emphasis and punctuation aside.
+ * Letters and digits of every script count, so names in Cyrillic, Greek, Chinese and so on
+ * stay distinct (an ASCII-only key made all of them the same empty string).
+ */
 export function normalizeName(s: string): string {
 	return s
+		.normalize("NFC")
 		.toLowerCase()
 		.replace(/\*+/g, "")
-		.replace(/[^a-z0-9]+/g, " ")
+		.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
 		.trim();
 }
 
@@ -244,9 +250,12 @@ function columnIndexes(header: string[]): { criterion: number; points: number; d
 
 function findTables(text: string): Table[] {
 	const lines = text.split(/\r?\n/);
+	const fenced = fencedLines(lines);
 	const tables: Table[] = [];
 	let heading = "";
 	for (let i = 0; i < lines.length; i++) {
+		// An example inside a code block is not the rubric.
+		if (fenced[i]) continue;
 		const hm = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(lines[i]);
 		if (hm) {
 			heading = hm[1];
@@ -254,7 +263,7 @@ function findTables(text: string): Table[] {
 		}
 		if (!isTableLine(lines[i])) continue;
 		const block: string[] = [];
-		while (i < lines.length && isTableLine(lines[i])) block.push(lines[i++]);
+		while (i < lines.length && !fenced[i] && isTableLine(lines[i])) block.push(lines[i++]);
 		i--;
 		if (block.length < 2 || !/^\s*\|?\s*:?-{2,}/.test(block[1])) continue;
 		const header = splitRow(block[0]);
@@ -288,13 +297,73 @@ function splitRow(line: string): string[] {
 	return cells;
 }
 
-/** Removes a `## Heading` section (to the next heading of the same or higher level). */
+/** For each line, whether it is inside a ``` or ~~~ code block (the fence lines included). */
+function fencedLines(lines: string[]): boolean[] {
+	let inFence = false;
+	return lines.map((l) => {
+		if (/^\s*(```|~~~)/.test(l)) {
+			inFence = !inFence;
+			return true;
+		}
+		return inFence;
+	});
+}
+
+/**
+ * The part of a rubric note the rubric check owns, as line numbers of `lines`: the
+ * `## Suggestions` heading and, after it, only what the check itself writes ("### Checks"
+ * and its list, "### From the model …" and its list or its one-line remark). The block ends
+ * at the first line of any other shape, so whatever the grader typed after it (the section
+ * sits at the end of the note, where people go on typing) is not replaced by the next check.
+ * A heading inside a code block does not count. Null when the note has no such heading.
+ */
+export function suggestionsBlock(lines: string[]): { start: number; end: number } | null {
+	const fenced = fencedLines(lines);
+	const start = lines.findIndex((l, i) => !fenced[i] && /^##\s+Suggestions\s*$/.test(l));
+	if (start < 0) return null;
+	let end = start + 1;
+	let i = end;
+	const blank = (): void => {
+		while (i < lines.length && lines[i].trim() === "") i++;
+	};
+	const list = (): void => {
+		while (i < lines.length && /^(?:- |_The model was not asked)/.test(lines[i])) i++;
+		end = i;
+	};
+	blank();
+	if (i < lines.length && /^### Checks\s*$/.test(lines[i])) {
+		i++;
+		end = i;
+		blank();
+		list();
+		i = end;
+		blank();
+	}
+	if (i < lines.length && /^### From the model\b/.test(lines[i])) {
+		i++;
+		end = i;
+		blank();
+		list();
+	}
+	return { start, end };
+}
+
+/**
+ * Removes a `## Heading` section (to the next heading of the same or higher level).
+ * Headings inside a code block are not headings.
+ */
 export function stripSection(body: string, heading: string): string {
-	const re = new RegExp(`^(#{1,6})\\s+${heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "im");
-	const m = re.exec(body);
-	if (!m) return body;
-	const level = m[1].length;
-	const after = body.slice(m.index + m[0].length);
-	const next = new RegExp(`^#{1,${level}}\\s+\\S`, "m").exec(after);
-	return body.slice(0, m.index) + (next ? after.slice(next.index) : "");
+	const lines = body.split("\n");
+	const fenced = fencedLines(lines);
+	const re = new RegExp(`^(#{1,6})\\s+${heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i");
+	let level = 0;
+	const start = lines.findIndex((l, i) => {
+		const m = fenced[i] ? null : re.exec(l);
+		if (m) level = m[1].length;
+		return m !== null;
+	});
+	if (start < 0) return body;
+	const nextRe = new RegExp(`^#{1,${level}}\\s+\\S`);
+	const next = lines.findIndex((l, i) => i > start && !fenced[i] && nextRe.test(l));
+	return [...lines.slice(0, start), ...(next < 0 ? [] : lines.slice(next))].join("\n");
 }

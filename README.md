@@ -54,7 +54,9 @@ Companion (commits in the daily note, weekly report, TODOs) and Branching Table 
 5. Read the evidence, fill in *Your score* in each note's table, edit the comments.
 6. **Grade book** rebuilds `Teaching/Grading/<rubric>/Grade book.md` from the notes.
 7. **Rubric check**, with a rubric note open, writes deterministic checks and the model's
-   suggestions under `## Suggestions` in that note.
+   suggestions under `## Suggestions` in that note. Running it again replaces only the two lists
+   it wrote; what you type below them, after a blank line, stays. Nothing under `## Suggestions`
+   is read as rubric, so keep the criteria above it.
 
 ### Rubric format
 
