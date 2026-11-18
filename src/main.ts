@@ -139,8 +139,19 @@ export default class TeachingCompanionPlugin extends Plugin {
 	/** Grades one submission and writes its note; returns the note path. */
 	private async gradeAndWrite(rubric: Rubric, submission: Submission, signal: AbortSignal | undefined, onProgress?: (done: number, total: number) => void): Promise<{ path: string; result: GradingResult }> {
 		const path = gradingNotePath(this.settings.gradingFolder, rubric.name, submission.name);
-		const previous = this.vault.exists(path) ? yourScoresOf(parseGradingNote(await this.vault.read(path))) : new Map<string, number>();
 		const result = await gradeSubmission(rubric, submission, this.chatFn(signal), { numCtx: this.settings.numCtx, signal, onProgress });
+		// A reply that scores nothing would only blank out a note; an existing one is worth more than that.
+		if (result.results.every((r) => r.proposed === null)) {
+			throw new GradingParseError(`The model did not score any criterion for "${submission.name}", so nothing was written. Try again, or pick a larger model in settings.`);
+		}
+		// Read the existing note only now. The model call takes minutes, and what the grader typed
+		// into the note meanwhile ("Your score", comments) must be what is carried over.
+		const existing = this.vault.exists(path) ? await this.vault.read(path) : null;
+		const previousNote = existing === null ? null : parseGradingNote(existing);
+		if (existing !== null && existing.trim() && !previousNote) {
+			throw new Error(`"${path}" already exists and is not a grading note, so it was not overwritten. Move or rename it, then grade again.`);
+		}
+		const previous = yourScoresOf(previousNote);
 		const content = renderGradingNote({
 			rubric,
 			submission,
@@ -149,6 +160,7 @@ export default class TeachingCompanionPlugin extends Plugin {
 			date: today(),
 			comments: { tone: this.settings.commentsTone, includeQuotes: this.settings.includeQuotesInComments },
 			previousScores: previous.size ? previous : undefined,
+			previousNote: existing ?? undefined,
 		});
 		await writeNote(this.vault, path, content);
 		return { path, result };

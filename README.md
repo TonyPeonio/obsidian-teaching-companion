@@ -50,7 +50,8 @@ Companion (commits in the daily note, weekly report, TODOs) and Branching Table 
    draft opens at `Teaching/Grading/<rubric>/<submission>.md`.
 4. Or **Grade a folder**: every file in the folder gets a note; a progress window shows each total
    and has a Cancel button. Submissions that already have a note are skipped unless you tick
-   *Re-grade existing*; any *Your score* you typed is carried over.
+   *Re-grade existing*; any *Your score* you typed is carried over, and the comments of the
+   replaced note are kept under *Earlier comments*.
 5. Read the evidence, fill in *Your score* in each note's table, edit the comments.
 6. **Grade book** rebuilds `Teaching/Grading/<rubric>/Grade book.md` from the notes.
 7. **Rubric check**, with a rubric note open, writes deterministic checks and the model's
@@ -144,14 +145,20 @@ minus one criterion is cut and the note says so.
 changed anything. Quotes are kept only if they occur in the submission after normalising
 whitespace, case, curly quotes and dashes; at most three per criterion; the dropped count is in
 the note. Criteria the model skipped are listed as not scored and left blank, never filled in.
-Criteria the model invented are ignored.
+Criteria the model invented are ignored. A reply that scores no criterion at all is an error:
+no note is written and an existing one stays as it is.
 
 **Grading note.** Frontmatter `rubric`, `submission`, `source`, `total_proposed`, `total_max`,
 `status: draft`, `graded`, `model`; the banner; a *Scores* table (criterion, proposed, max, your
 score, justification); *Evidence* with the quotes and locations; *Comments*, one draft per
 criterion built from the justification with any score talk removed (the *detailed* tone adds the
 strongest quote and the next rubric level); and *Grading notes* with the call count, dropped
-quotes, truncation and clamps. Re-grading a submission keeps the *Your score* values you typed.
+quotes, truncation and clamps. Re-grading a submission keeps the *Your score* values you typed
+(read when the model has answered, so scores typed during the run count) and puts the comments
+of the replaced note, which you may have edited, under *Earlier comments* unless they equal the
+new drafts. The rest of the note is written anew: the justifications, the evidence and anything
+you typed elsewhere in it. A file at the note's path that is not a grading note is left alone
+and the run reports it.
 
 **Grade book.** Reads every grading note in the rubric's folder. A note is *final* when every
 *Your score* is filled; its final total is used, otherwise the proposed one. Per-criterion

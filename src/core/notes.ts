@@ -25,6 +25,43 @@ export interface GradingNoteInput {
 	comments: CommentOptions;
 	/** "Your score" values from a previous grading note, carried over by criterion name. */
 	previousScores?: Map<string, number>;
+	/**
+	 * Content of the grading note this one replaces. Its comments, which the grader may have
+	 * edited, are kept under "Earlier comments" unless they equal the new drafts.
+	 */
+	previousNote?: string;
+}
+
+const COMMENTS_INTRO = "_Drafts to the student, written from the justifications. Edit freely; they never mention scores._";
+export const EARLIER_HEADING = "Earlier comments";
+const EARLIER_INTRO = "_Comments of the notes that re-grading replaced, newest first, kept in case you had edited them. Delete what you no longer need._";
+/** The `##` sections a grading note is made of, in order. */
+const NOTE_SECTIONS = ["Scores", "Evidence", "Comments", "Grading notes", EARLIER_HEADING];
+
+/** The lines under `## heading` up to the next of the note's own sections (a `##` the grader added stays inside). */
+function sectionBody(content: string, heading: string): string {
+	const lines = content.split(/\r?\n/);
+	const is = (line: string, h: string): boolean => line.trimEnd() === `## ${h}`;
+	const start = lines.findIndex((l) => is(l, heading));
+	if (start < 0) return "";
+	const next = lines.findIndex((l, i) => i > start && NOTE_SECTIONS.some((h) => h !== heading && is(l, h)));
+	return lines.slice(start + 1, next < 0 ? lines.length : next).join("\n");
+}
+
+/** What a re-grade must not throw away: the previous comments (when they differ from the new drafts) and what earlier re-grades kept. */
+function earlierComments(previous: string, fresh: string, date: string): string {
+	const without = (body: string, intro: string): string =>
+		body
+			.split("\n")
+			.filter((l) => l.trim() !== intro)
+			.join("\n")
+			.trim();
+	const parts: string[] = [];
+	const old = without(sectionBody(previous, "Comments"), COMMENTS_INTRO);
+	if (old && old !== fresh.trim()) parts.push(`**Replaced by the re-grade on ${date}**\n\n${old}`);
+	const kept = without(sectionBody(previous, EARLIER_HEADING), EARLIER_INTRO);
+	if (kept) parts.push(kept);
+	return parts.join("\n\n");
 }
 
 export function gradingNotePath(gradingFolder: string, rubricName: string, submissionName: string): string {
@@ -72,16 +109,19 @@ export function renderGradingNote(input: GradingNoteInput): string {
 		for (const q of r.quotes) out.push(`> "${q.text.replace(/\r?\n/g, " ")}"${q.location ? ` — ${q.location}` : ""}`);
 		out.push("");
 	}
+	const comments: string[] = [];
+	for (const r of result.results) {
+		comments.push(`### ${r.criterion}`);
+		comments.push("");
+		comments.push(draftComment(r, findCriterion(rubric.criteria, r.criterion), input.comments));
+		comments.push("");
+	}
+	const earlier = input.previousNote ? earlierComments(input.previousNote, comments.join("\n"), input.date) : "";
 	out.push("## Comments");
 	out.push("");
-	out.push("_Drafts to the student, written from the justifications. Edit freely; they never mention scores._");
+	out.push(COMMENTS_INTRO);
 	out.push("");
-	for (const r of result.results) {
-		out.push(`### ${r.criterion}`);
-		out.push("");
-		out.push(draftComment(r, findCriterion(rubric.criteria, r.criterion), input.comments));
-		out.push("");
-	}
+	out.push(...comments);
 	out.push("## Grading notes");
 	out.push("");
 	out.push(`- Graded by ${input.model} on ${input.date} in ${result.calls} model call${result.calls === 1 ? "" : "s"}; nothing left this machine.`);
@@ -95,7 +135,16 @@ export function renderGradingNote(input: GradingNoteInput): string {
 		}
 	}
 	if (input.previousScores?.size) out.push("- \"Your score\" values were carried over from the previous grading note.");
+	if (earlier) out.push(`- The comments of the note this grading replaced are kept under "${EARLIER_HEADING}".`);
 	out.push("");
+	if (earlier) {
+		out.push(`## ${EARLIER_HEADING}`);
+		out.push("");
+		out.push(EARLIER_INTRO);
+		out.push("");
+		out.push(earlier);
+		out.push("");
+	}
 	return out.join("\n");
 }
 
